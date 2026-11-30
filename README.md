@@ -1,2 +1,0 @@
-# Destroya
-Código fuente 
