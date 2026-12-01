@@ -1,3 +1,38 @@
+
+--[[                              ...,...,..................                               
+                      ,,,,........,.,...,...........,.,...............,                   
+                 *,,,,,,.,,,,,,,,,,,,,,,,,,,.......,,.,.................,,.               
+                *,,,,,.,,........,,,,,,,,,,,,,,,,,,,,,,,,...............,,,               
+                ,,,,,,,,,,,,,,,,,....,,,,,,,,,,,,,,,,,.....,,,,,,........,,,              
+                ,,,,,,,*&@@@@@%,,/(**...,,,,,,,,,,,...,**,,,/%&@&%*....,,.,,              
+                ,,,,&@(/(((((&@@@@@@@,%*,,,*,*,,,,,**,@@@@@@@@(//////&%...,,              
+               ,,,,/,,,,,,,,,,,*(/#@@@@@(%,****,**@@@@@@#(/*,,,,,,,...,/..,,              
+               *,,,,,,,,,,,,*******///(@#/******(@@@///*****,,,,,,,,,,,,.,,,              
+               *,,,,****************//////*,,,,,****/*************,,,,,,,,,,              
+               ,,,*******///    .//////***,,....,**//**/**    .****,**,,,,,,              
+               .,,,***//              ***,,.....,,,*/             ,****,,,,,              
+               ,,,,,,,,**//********,,,,,,,.......,,,,,*************,...,,,,,(             
+               *,,,,,,,,,,,,,,,,...,,,,,,,.........,,,,......,,,,,,,,,..,.,,&             
+               #,,******,,,,,,,,,,,,,,,,,,.......,.,.....,,,,,,,,,,,,,,,,,,,#             
+                **/////*****,,,,,,,,,,,,,,..........,,,,,,,,,,,,,,,*******,,              
+                ***////////********,,,,,,,.........,,.,*************///***,,              
+                ****/////////////**,,,,,*,,,,,,,,,,,,,.,,/////**********,*,,              
+                ***//////////*,,,,***//****/*//*********,,,,,*((/////*/*,,,               
+                *****//@@**,,,,,,,,**/(/########%&///*,,,,,,,,,/*@@/***,,,,               
+                 *******@@@**,,,,,,**(/@@@@@@@@@@@@/(**,,***/#/@@@***,,,,,                
+                 *********@@@@@@&%@@@@@@@@@(((%@@@@@@@@@&%@@@@@@*,**,,,,,,                
+                 .***********//##%&@@@@@@(#////(#@@@@@@&%#///******,,*,,,                 
+                  **************,,,,***/**************,,,,******,,***,,,                  
+                   ,**********/////////**//////////////*************,,,                   
+                     ************///////((@@@@@@%(/******************                     
+                       **********//**////(@@@@@@/*****************,                       
+                         ****************(@@@@@@/**,************                          
+                            *************(&@@@@@/*************                            
+                              ,**********/%@@@@&/**********                               
+                                  */*//////@@@&%////****                                  
+                                     //////&@@&/////*   
+
+
 --==================================================
 --        DESTROYA HUB  •  MENÚ (solo interfaz)
 --        PARTE 1 de 3
@@ -806,52 +841,36 @@ createSection(SettingsPage, "Rendimiento")
 showPage("Funciones")
 
 --##################################################
---#  BOTÓN DEL MENÚ CON IMAGEN
+--#  BOTÓN DEL MENÚ (IMAGEN + DH)
 --##################################################
 
-local Toggle = Instance.new("ImageButton")
+local Toggle = Instance.new("TextButton")
 Toggle.Name = "MenuButton"
 Toggle.AnchorPoint = Vector2.new(0, 0.5)
 Toggle.Size = UDim2.fromOffset(52, 52)
 Toggle.Position = UDim2.new(0, 14, 0.5, -26)
-Toggle.BackgroundColor3 = Color3.fromRGB(24, 5, 12)
-Toggle.BackgroundTransparency = 0.15
+Toggle.BackgroundColor3 = Color3.fromRGB(20, 4, 10)
+Toggle.BackgroundTransparency = 0.1
 Toggle.BorderSizePixel = 0
 Toggle.Image = IMG_BOTON
-Toggle.ImageColor3 = Color3.fromRGB(255, 245, 248)
-Toggle.ImageTransparency = 0.02
-Toggle.ScaleType = Enum.ScaleType.Fit
+Toggle.ImageColor3 = Color3.fromRGB(205, 190, 200)
+Toggle.ImageTransparency = 0.22
+Toggle.ScaleType = Enum.ScaleType.Crop
+Toggle.Text = "DH"
+Toggle.TextColor3 = Color3.fromRGB(255, 244, 248)
+Toggle.TextSize = 19
+Toggle.Font = F.title
+Toggle.TextStrokeColor3 = Color3.new(0, 0, 0)
+Toggle.TextStrokeTransparency = 0.1
 Toggle.AutoButtonColor = false
 Toggle.ZIndex = 10
 Toggle.Parent = Screen
 corner(Toggle, 15)
 squish(Toggle, 0.9)
 
-local TogglePad = Instance.new("UIPadding")
-TogglePad.PaddingTop = UDim.new(0, 4)
-TogglePad.PaddingBottom = UDim.new(0, 4)
-TogglePad.PaddingLeft = UDim.new(0, 4)
-TogglePad.PaddingRight = UDim.new(0, 4)
-TogglePad.Parent = Toggle
-
 local ring = stroke(Toggle, "Acc", 2.2, 0.1)
 TweenService:Create(ring, TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
     { Transparency = 0.6 }):Play()
-
-local imgGlow = Instance.new("ImageLabel")
-imgGlow.Size = UDim2.fromScale(1, 1)
-imgGlow.BackgroundTransparency = 1
-imgGlow.Image = IMG_BOTON
-imgGlow.ImageColor3 = C.Acc2
-imgGlow.ImageTransparency = 0.85
-imgGlow.ScaleType = Enum.ScaleType.Fit
-imgGlow.ZIndex = 9
-imgGlow.Parent = Toggle
-
-local glowTw = TweenService:Create(imgGlow,
-    TweenInfo.new(1.4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-    { ImageTransparency = 0.4 })
-glowTw:Play()
 
 local function girar()
     Toggle.Rotation = 0
