@@ -1,44 +1,8 @@
-
---[[                              ...,...,..................                               
-                      ,,,,........,.,...,...........,.,...............,                   
-                 *,,,,,,.,,,,,,,,,,,,,,,,,,,.......,,.,.................,,.               
-                *,,,,,.,,........,,,,,,,,,,,,,,,,,,,,,,,,...............,,,               
-                ,,,,,,,,,,,,,,,,,....,,,,,,,,,,,,,,,,,.....,,,,,,........,,,              
-                ,,,,,,,*&@@@@@%,,/(**...,,,,,,,,,,,...,**,,,/%&@&%*....,,.,,              
-                ,,,,&@(/(((((&@@@@@@@,%*,,,*,*,,,,,**,@@@@@@@@(//////&%...,,              
-               ,,,,/,,,,,,,,,,,*(/#@@@@@(%,****,**@@@@@@#(/*,,,,,,,...,/..,,              
-               *,,,,,,,,,,,,*******///(@#/******(@@@///*****,,,,,,,,,,,,.,,,              
-               *,,,,****************//////*,,,,,****/*************,,,,,,,,,,              
-               ,,,*******///    .//////***,,....,**//**/**    .****,**,,,,,,              
-               .,,,***//              ***,,.....,,,*/             ,****,,,,,              
-               ,,,,,,,,**//********,,,,,,,.......,,,,,*************,...,,,,,(             
-               *,,,,,,,,,,,,,,,,...,,,,,,,.........,,,,......,,,,,,,,,..,.,,&             
-               #,,******,,,,,,,,,,,,,,,,,,.......,.,.....,,,,,,,,,,,,,,,,,,,#             
-                **/////*****,,,,,,,,,,,,,,..........,,,,,,,,,,,,,,,*******,,              
-                ***////////********,,,,,,,.........,,.,*************///***,,              
-                ****/////////////**,,,,,*,,,,,,,,,,,,,.,,/////**********,*,,              
-                ***//////////*,,,,***//****/*//*********,,,,,*((/////*/*,,,               
-                *****//@@**,,,,,,,,**/(/########%&///*,,,,,,,,,/*@@/***,,,,               
-                 *******@@@**,,,,,,**(/@@@@@@@@@@@@/(**,,***/#/@@@***,,,,,                
-                 *********@@@@@@&%@@@@@@@@@(((%@@@@@@@@@&%@@@@@@*,**,,,,,,                
-                 .***********//##%&@@@@@@(#////(#@@@@@@&%#///******,,*,,,                 
-                  **************,,,,***/**************,,,,******,,***,,,                  
-                   ,**********/////////**//////////////*************,,,                   
-                     ************///////((@@@@@@%(/******************                     
-                       **********//**////(@@@@@@/*****************,                       
-                         ****************(@@@@@@/**,************                          
-                            *************(&@@@@@/*************                            
-                              ,**********/%@@@@&/**********                               
-                                  */*//////@@@&%////****                                  
-                                     //////&@@&/////*   
-]]
-
 --==================================================
---        DESTROYA HUB  •  MENÚ (solo interfaz)
---        PARTE 1 de 3
+--            DESTROYA HUB  •  MENÚ
+--            PARTE 1 de 3
 --==================================================
---  Pega las 3 partes en orden. Solo categorías:
---  sin botones de funciones. No ejecuta nada.
+--  Pega las 3 partes en orden. Solo interfaz.
 --==================================================
 
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -97,8 +61,6 @@ local IMG_BOTON = "rbxassetid://116179836990585"
 
 local CONFIG = {
     FOV_DEF = 150,
-    BTN_T = 0.55,
-    BTN_T_ON = 0.38,
     CELL_H = 34,
     CELL_GAP = 12,
 }
@@ -486,10 +448,10 @@ DragZone.InputBegan:Connect(function(input)
     end
 end)
 
--- FIN DE LA PARTE 1 (Continúa la parte 2)
+-- FIN DE LA PARTE 1
 --==================================================
---        DESTROYA HUB  •  MENÚ (solo interfaz)
---        PARTE 2 de 3
+--            DESTROYA HUB  •  MENÚ
+--            PARTE 2 de 3
 --==================================================
 
 local TabBar = Instance.new("Frame")
@@ -772,10 +734,10 @@ local function createSlider(page, name, min, max, default, fmt, callback)
     return row
 end
 
--- FIN DE LA PARTE 2 (Continúa la parte 3)
+-- FIN DE LA PARTE 2
 --==================================================
---        DESTROYA HUB  •  MENÚ (solo interfaz)
---        PARTE 3 de 3
+--            DESTROYA HUB  •  MENÚ
+--            PARTE 3 de 3
 --==================================================
 
 local FunctionPage = addTab("Funciones")
@@ -849,26 +811,54 @@ Toggle.Name = "MenuButton"
 Toggle.AnchorPoint = Vector2.new(0, 0.5)
 Toggle.Size = UDim2.fromOffset(52, 52)
 Toggle.Position = UDim2.new(0, 14, 0.5, -26)
-Toggle.BackgroundColor3 = Color3.fromRGB(20, 4, 10)
-Toggle.BackgroundTransparency = 0.1
-Toggle.BorderSizePixel = 0
-Toggle.Image = IMG_BOTON
-Toggle.ImageColor3 = Color3.fromRGB(205, 190, 200)
-Toggle.ImageTransparency = 0.22
-Toggle.ScaleType = Enum.ScaleType.Crop
-Toggle.Text = "DH"
-Toggle.TextColor3 = Color3.fromRGB(255, 244, 248)
-Toggle.TextSize = 19
-Toggle.Font = F.title
-Toggle.TextStrokeColor3 = Color3.new(0, 0, 0)
-Toggle.TextStrokeTransparency = 0.1
+Toggle.BackgroundTransparency = 1
+Toggle.Text = ""
 Toggle.AutoButtonColor = false
 Toggle.ZIndex = 10
 Toggle.Parent = Screen
 corner(Toggle, 15)
 squish(Toggle, 0.9)
 
-local ring = stroke(Toggle, "Acc", 2.2, 0.1)
+local Art = Instance.new("ImageLabel")
+Art.Size = UDim2.fromScale(1, 1)
+Art.BackgroundColor3 = Color3.fromRGB(20, 4, 10)
+Art.BackgroundTransparency = 0
+Art.BorderSizePixel = 0
+Art.Image = IMG_BOTON
+Art.ImageColor3 = Color3.fromRGB(235, 226, 232)
+Art.ImageTransparency = 0.08
+Art.ScaleType = Enum.ScaleType.Crop
+Art.ZIndex = 10
+Art.Parent = Toggle
+corner(Art, 15)
+
+local ArtVelo = Instance.new("Frame")
+ArtVelo.Size = UDim2.fromScale(1, 1)
+ArtVelo.BackgroundColor3 = Color3.fromRGB(10, 3, 7)
+ArtVelo.BackgroundTransparency = 0.4
+ArtVelo.BorderSizePixel = 0
+ArtVelo.ZIndex = 11
+ArtVelo.Parent = Toggle
+corner(ArtVelo, 15)
+
+local ArtLbl = plain(Toggle, "DH", 19, F.title, C.White, UDim2.new(), UDim2.fromScale(1, 1),
+    Enum.TextXAlignment.Center)
+ArtLbl.TextYAlignment = Enum.TextYAlignment.Center
+ArtLbl.ZIndex = 12
+
+local lblStroke = Instance.new("UIStroke")
+lblStroke.Color = Color3.new(0, 0, 0)
+lblStroke.Thickness = 1.6
+lblStroke.Transparency = 0.1
+lblStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+lblStroke.Parent = ArtLbl
+
+local ring = Instance.new("UIStroke")
+ring.Color = C.Acc
+ring.Thickness = 2.2
+ring.Transparency = 0.1
+ring.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+ring.Parent = Toggle
 TweenService:Create(ring, TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
     { Transparency = 0.6 }):Play()
 
