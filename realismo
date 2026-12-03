@@ -1,0 +1,96 @@
+local K = "DestroyaReal"
+if getgenv()[K] and getgenv()[K].Stop then pcall(getgenv()[K].Stop) end
+for _, k in ipairs({ "DestroyaNight", "DestroyaAtardecer", "DestroyaLuna", "DestroyaAurora", "DestroyaTek" }) do
+    local a = getgenv()[k]
+    if a and a.Stop then pcall(a.Stop) end
+end
+
+local Lighting = game:GetService("Lighting")
+
+local snap = {
+    Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime,
+    Ambient = Lighting.Ambient, Outdoor = Lighting.OutdoorAmbient,
+    FogColor = Lighting.FogColor, FogStart = Lighting.FogStart, FogEnd = Lighting.FogEnd,
+    Exposure = Lighting.ExposureCompensation, ShadowSoftness = Lighting.ShadowSoftness,
+    Diffuse = Lighting.EnvironmentDiffuseScale, Specular = Lighting.EnvironmentSpecularScale,
+    Sky = Lighting:FindFirstChildOfClass("Sky"),
+}
+local objs = {}
+local alive = true
+
+local function mk(cls, props)
+    local o = Instance.new(cls)
+    for k, v in pairs(props) do pcall(function() o[k] = v end) end
+    o.Parent = Lighting
+    objs[#objs + 1] = o
+    return o
+end
+
+if snap.Sky then pcall(function() snap.Sky.Parent = nil end) end
+
+mk("Atmosphere", {
+    Density = 0.28, Haze = 1.15, Glare = 0.35,
+    Color = Color3.fromRGB(200, 214, 235), Decay = Color3.fromRGB(92, 106, 126),
+})
+
+mk("ColorCorrectionEffect", {
+    Brightness = 0.02, Contrast = 0.13, Saturation = 0.15,
+    TintColor = Color3.fromRGB(255, 251, 246),
+})
+
+mk("BloomEffect", { Intensity = 0.55, Size = 20, Threshold = 1.15 })
+mk("SunRaysEffect", { Intensity = 0.13, Spread = 0.7 })
+mk("DepthOfFieldEffect", {
+    FarIntensity = 0.12, FocusDistance = 45, InFocusRadius = 70, NearIntensity = 0.05,
+})
+
+local function aplicar()
+    Lighting.Brightness = 2.4
+    Lighting.ClockTime = 14.4
+    Lighting.Ambient = Color3.fromRGB(74, 74, 78)
+    Lighting.OutdoorAmbient = Color3.fromRGB(132, 132, 138)
+    Lighting.FogColor = Color3.fromRGB(188, 204, 226)
+    Lighting.FogStart = 400
+    Lighting.FogEnd = 2400
+    Lighting.ExposureCompensation = 0.16
+    Lighting.ShadowSoftness = 0.35
+    Lighting.EnvironmentDiffuseScale = 0.6
+    Lighting.EnvironmentSpecularScale = 0.5
+    pcall(function() Lighting.GlobalShadows = true end)
+end
+
+pcall(function() settings().Rendering.QualityLevel = 21 end)
+aplicar()
+
+task.spawn(function()
+    while alive do
+        task.wait(0.5)
+        if alive then
+            pcall(aplicar)
+            pcall(function() settings().Rendering.QualityLevel = 21 end)
+        end
+    end
+end)
+
+local function stop()
+    if not alive then return end
+    alive = false
+    for _, o in ipairs(objs) do pcall(function() o:Destroy() end) end
+    pcall(function()
+        Lighting.Brightness = snap.Brightness
+        Lighting.ClockTime = snap.ClockTime
+        Lighting.Ambient = snap.Ambient
+        Lighting.OutdoorAmbient = snap.Outdoor
+        Lighting.FogColor = snap.FogColor
+        Lighting.FogStart = snap.FogStart
+        Lighting.FogEnd = snap.FogEnd
+        Lighting.ExposureCompensation = snap.Exposure
+        Lighting.ShadowSoftness = snap.ShadowSoftness
+        Lighting.EnvironmentDiffuseScale = snap.Diffuse
+        Lighting.EnvironmentSpecularScale = snap.Specular
+    end)
+    if snap.Sky and not snap.Sky.Parent then pcall(function() snap.Sky.Parent = Lighting end) end
+    if getgenv()[K] then getgenv()[K] = nil end
+end
+
+getgenv()[K] = { Stop = stop }
