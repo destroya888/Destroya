@@ -1,0 +1,96 @@
+local K = "DestroyaAurora"
+if getgenv()[K] and getgenv()[K].Stop then pcall(getgenv()[K].Stop) end
+for _, k in ipairs({ "DestroyaNight", "DestroyaAtardecer", "DestroyaLuna", "DestroyaTek", "DestroyaReal" }) do
+    local a = getgenv()[k]
+    if a and a.Stop then pcall(a.Stop) end
+end
+
+local Lighting = game:GetService("Lighting")
+
+local snap = {
+    Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime,
+    Ambient = Lighting.Ambient, Outdoor = Lighting.OutdoorAmbient,
+    FogColor = Lighting.FogColor, FogStart = Lighting.FogStart, FogEnd = Lighting.FogEnd,
+    Exposure = Lighting.ExposureCompensation, Sky = Lighting:FindFirstChildOfClass("Sky"),
+}
+local objs = {}
+local alive = true
+local h = 0.4
+
+local function mk(cls, props)
+    local o = Instance.new(cls)
+    for k, v in pairs(props) do pcall(function() o[k] = v end) end
+    o.Parent = Lighting
+    objs[#objs + 1] = o
+    return o
+end
+
+if snap.Sky then pcall(function() snap.Sky.Parent = nil end) end
+
+mk("Sky", {
+    Bk = "rbxassetid://159454299", Dn = "rbxassetid://159454296",
+    Ft = "rbxassetid://159454293", Lf = "rbxassetid://159454286",
+    Rt = "rbxassetid://159454300", Up = "rbxassetid://159454288",
+    StarCount = 6000,
+})
+
+mk("Atmosphere", {
+    Density = 0.3, Haze = 1.8, Glare = 0.35,
+    Color = Color3.fromRGB(40, 80, 96), Decay = Color3.fromRGB(26, 40, 70),
+})
+
+local cc = mk("ColorCorrectionEffect", {
+    Brightness = 0.02, Contrast = 0.1, Saturation = 0.2,
+    TintColor = Color3.fromRGB(180, 255, 220),
+})
+
+mk("BloomEffect", { Intensity = 0.8, Size = 34, Threshold = 1.05 })
+
+local atm = objs[1]
+
+local function aplicar()
+    Lighting.Brightness = 0.7
+    Lighting.ClockTime = 0
+    Lighting.Ambient = Color3.fromRGB(42, 62, 82)
+    Lighting.OutdoorAmbient = Color3.fromRGB(26, 44, 66)
+    Lighting.FogColor = Color3.fromRGB(14, 30, 44)
+    Lighting.FogStart = 220
+    Lighting.FogEnd = 950
+    Lighting.ExposureCompensation = 0.1
+end
+
+aplicar()
+
+task.spawn(function()
+    while alive do
+        task.wait(0.08)
+        if alive then
+            h += 0.0016
+            if h > 1 then h -= 1 end
+            pcall(function()
+                cc.TintColor = Color3.fromHSV(h, 0.55, 1)
+                atm.Color = Color3.fromHSV(h, 0.45, 0.42)
+            end)
+        end
+    end
+end)
+
+local function stop()
+    if not alive then return end
+    alive = false
+    for _, o in ipairs(objs) do pcall(function() o:Destroy() end) end
+    pcall(function()
+        Lighting.Brightness = snap.Brightness
+        Lighting.ClockTime = snap.ClockTime
+        Lighting.Ambient = snap.Ambient
+        Lighting.OutdoorAmbient = snap.Outdoor
+        Lighting.FogColor = snap.FogColor
+        Lighting.FogStart = snap.FogStart
+        Lighting.FogEnd = snap.FogEnd
+        Lighting.ExposureCompensation = snap.Exposure
+    end)
+    if snap.Sky and not snap.Sky.Parent then pcall(function() snap.Sky.Parent = Lighting end) end
+    if getgenv()[K] then getgenv()[K] = nil end
+end
+
+getgenv()[K] = { Stop = stop }
