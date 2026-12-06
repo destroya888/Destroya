@@ -1,190 +1,521 @@
-if getgenv().DestroyaRage and getgenv().DestroyaRage.Stop then
-    pcall(getgenv().DestroyaRage.Stop)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
+
+if getgenv().RageBot and getgenv().RageBot.Stop then
+	pcall(getgenv().RageBot.Stop)
 end
 
-local cfg = getgenv().DestroyaRageCfg or {}
-local FIRE_RATE = cfg.FireRate or 0.0005
-local SLOT = cfg.WeaponSlot or "Melee"
-local MAX_DIST = cfg.MaxDist or 500
+local CFG = {
+	Slot = "Melee",
+	FireRate = 0,
+	FireMode = "Max",
+	MaxDist = 1200,
+	NoTP = true,
+	Backstab = true,
+	MeleeOffset = Vector3.new(0, 1, 2),
+	KnifeOffset = Vector3.new(0, 0.4, 2.2),
+	RangedOffset = Vector3.new(0, 1, 3),
+	MineCheck = true,
+	MineRadius = 10,
+	MineSafeOffset = Vector3.new(0, 1, 7),
+	AimJitter = 0.05,
+	EquipInterval = 0.7,
+	TargetInterval = 0.025,
+	MineInterval = 0.25,
+	BurstCount = 6,
+	BurstPause = 0.3,
+}
 
-local repS = cloneref(game:GetService("ReplicatedStorage"))
-local plrs = cloneref(game:GetService("Players"))
-local runS = cloneref(game:GetService("RunService"))
-local ws = cloneref(game:GetService("Workspace"))
-local lplr = plrs.LocalPlayer
-
-local util = require(repS.Modules.Utility)
-local enum = require(repS.Modules.EnumLibrary)
-local FighterController = require(lplr.PlayerScripts.Controllers.FighterController)
-local SpectateController = require(lplr.PlayerScripts.Controllers:WaitForChild("SpectateController"))
-
-local slots = { Primary = 1, Secondary = 2, Melee = 3 }
-local function getSlot() return slots[SLOT] or 3 end
-
-local alive = true
-local conns = {}
-local function add(c) conns[#conns + 1] = c end
-
-local losParams = RaycastParams.new()
-losParams.FilterType = Enum.RaycastFilterType.Exclude
-losParams.IgnoreWater = true
-losParams.RespectCanCollide = true
-
-local function hasLOS(from, targetChar, headPos)
-    losParams.FilterDescendantsInstances = { lplr.Character, targetChar }
-    local hit = ws:Raycast(from, headPos - from, losParams)
-    return hit == nil
+local function toVec(v, fb)
+	if typeof(v) == "Vector3" then return v end
+	if type(v) == "table" and v.X and v.Y and v.Z then return Vector3.new(v.X, v.Y, v.Z) end
+	return fb
 end
 
-task.spawn(function()
-    while alive do
-        task.wait(1)
-        local f = FighterController.LocalFighter
-        if f then pcall(function() f:EquipItem(getSlot()) end) end
-    end
-end)
+local userCfg = getgenv().RageBotCfg
+if type(userCfg) == "table" then
+	for k, v in pairs(userCfg) do
+		if CFG[k] ~= nil or k == "MineNames" then CFG[k] = v end
+	end
+	if userCfg.WeaponSlot then CFG.Slot = userCfg.WeaponSlot end
+end
+CFG.MeleeOffset = toVec(CFG.MeleeOffset, Vector3.new(0, 1, 2))
+CFG.KnifeOffset = toVec(CFG.KnifeOffset, Vector3.new(0, 0.4, 2.2))
+CFG.RangedOffset = toVec(CFG.RangedOffset, Vector3.new(0, 1, 3))
+CFG.MineSafeOffset = toVec(CFG.MineSafeOffset, Vector3.new(0, 1, 7))
+CFG.MineNames = CFG.MineNames or { "mine", "bomb", "c4", "claymore", "trap", "tnt" }
+CFG.FireRate = tonumber(CFG.FireRate) or 0
 
-local lastFire = 0
-local deflecting = {}
+local STATE = {
+	Running = false,
+	Paused = false,
+	LastFire = 0,
+	LastEquip = 0,
+	NextTarget = 0,
+	NextMine = 0,
+	BurstLeft = 0,
+	BurstEnd = 0,
+	Saved = nil,
+	Target = nil,
+	Root = nil,
+	Head = nil,
+}
 
-local function updateDeflection()
-    if not FighterController.Objects then return end
-    for _, fo in FighterController.Objects do
-        local p = fo.Player
-        if p then
-            if not fo.Entity or not fo.Entity:IsAlive() or fo:Get("IsSpectating") then
-                deflecting[p] = false
-                continue
-            end
-            local eq = fo.EquippedItem
-            local kata = eq and eq.ViewModel and eq.ViewModel.Name == "Katana"
-            deflecting[p] = (kata and (eq._attack_cooldown and eq._attack_cooldown > tick())) or false
-        end
-    end
+local CONNS = {}
+local DEFLECT = {}
+local MINES = {}
+
+local function bind(c)
+	if c then CONNS[#CONNS + 1] = c end
+end
+
+local function safeRequire(inst)
+	if not inst then return nil end
+	local ok, mod = pcall(require, inst)
+	if not ok then return nil end
+	return mod
+end
+
+local Modules = ReplicatedStorage:FindFirstChild("Modules")
+local UTIL = safeRequire(Modules and Modules:FindFirstChild("Utility"))
+local ENUMLIB = safeRequire(Modules and Modules:FindFirstChild("EnumLibrary"))
+local FC = safeRequire(LocalPlayer.PlayerScripts.Controllers:FindFirstChild("FighterController"))
+local SC = safeRequire(LocalPlayer.PlayerScripts.Controllers:FindFirstChild("SpectateController"))
+if not (UTIL and ENUMLIB and FC) then return end
+
+local ENUM_START, ENUM_STOP, ENUM_HEAVY
+pcall(function() ENUM_START = ENUMLIB:ToEnum("StartShooting") end)
+pcall(function() ENUM_STOP = ENUMLIB:ToEnum("StopShooting") end)
+for _, cand in ipairs({ "Heavy", "StartHeavy", "AltFire", "StartAltFire", "Secondary", "StartSecondary" }) do
+	local ok, v = pcall(function() return ENUMLIB:ToEnum(cand) end)
+	if ok and v then ENUM_HEAVY = v break end
+end
+if not ENUM_START then return end
+
+local function myChar() return LocalPlayer.Character end
+local function partOf(name)
+	local c = myChar()
+	return c and c:FindFirstChild(name)
+end
+local function myRoot() return partOf("HumanoidRootPart") end
+local function myHead() return partOf("Head") end
+local function humOf(c)
+	c = c or myChar()
+	return c and c:FindFirstChildWhichIsA("Humanoid")
+end
+local function isLive(c)
+	local h = humOf(c)
+	return h ~= nil and h.Health > 0
+end
+
+local SLOT_INDEX = { Primary = 1, Secondary = 2, Melee = 3 }
+local RANGED = { "gun", "revolver", "shotgun", "rifle", "smg", "bow", "pistol", "sniper" }
+local KNIFE = { "knife", "cuchillo" }
+
+local function nameOf(item)
+	if not item then return nil end
+	local ok, n = pcall(function() return item:Get("Name") end)
+	if ok and type(n) == "string" then return n end
+	local ok2, vm = pcall(function() return item:Get("ViewModel") end)
+	if ok2 and vm then return vm.Name end
+	return nil
+end
+
+local function matches(s, list)
+	if not s then return false end
+	s = string.lower(tostring(s))
+	for _, kw in ipairs(list) do
+		if string.find(s, kw, 1, true) then return true end
+	end
+	return false
+end
+
+local function equipped()
+	local f = FC.LocalFighter
+	return f and f.EquippedItem
+end
+
+local function itemIsMelee(item)
+	if CFG.Slot == "Melee" then return true end
+	if not item then return true end
+	local n = nameOf(item)
+	if not n then return CFG.Slot == "Melee" end
+	return not matches(n, RANGED)
+end
+
+local function localHasKnife()
+	return matches(nameOf(equipped()), KNIFE)
+end
+
+local function targetHasKnife()
+	if not STATE.Target then return false end
+	if FC.Objects then
+		for _, fo in ipairs(FC.Objects) do
+			if fo.Player == STATE.Target and matches(nameOf(fo.EquippedItem), KNIFE) then
+				return true
+			end
+		end
+	end
+	local vmFolder = Workspace:FindFirstChild("ViewModels")
+	if vmFolder then
+		for _, m in ipairs(vmFolder:GetChildren()) do
+			if m:IsA("Model") and string.find(m.Name, STATE.Target.Name, 1, true) and matches(m.Name, KNIFE) then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 local function isEnemy(p)
-    if p == lplr then return false end
-    local duel = SpectateController.CurrentDuelSubject
-    local ld = duel and duel:GetDueler(lplr)
-    local lt = ld and ld:Get("TeamID")
-    if lt and duel and duel.Duelers then
-        for _, d in duel.Duelers do
-            if d.Player == p then return d:Get("TeamID") ~= lt end
-        end
-    end
-    local pt, lteam = p:GetAttribute("TeamID"), lplr:GetAttribute("TeamID")
-    if pt and lteam then return pt ~= lteam end
-    return true
+	if p == LocalPlayer or not p.Character then return false end
+	if not isLive(p.Character) then return false end
+	local duel = SC and SC.CurrentDuelSubject
+	local meDueler = duel and duel.GetDueler and duel:GetDueler(LocalPlayer)
+	local myTeam = meDueler and meDueler:Get("TeamID")
+	if myTeam and duel.Duelers then
+		for _, d in ipairs(duel.Duelers) do
+			if d.Player == p then return d:Get("TeamID") ~= myTeam end
+		end
+	end
+	local theirTeam = p:GetAttribute("TeamID")
+	local myAttr = LocalPlayer:GetAttribute("TeamID")
+	if theirTeam and myAttr then return theirTeam ~= myAttr end
+	return true
 end
 
-local function closest()
-    local char = lplr.Character
-    if not char then return nil, nil, nil end
-    local my = char:FindFirstChild("HumanoidRootPart")
-    if not my then return nil, nil, nil end
-    local bp, br, bh, bd = nil, nil, nil, MAX_DIST
-    for _, p in plrs:GetPlayers() do
-        if isEnemy(p) then
-            local c = p.Character
-            if c then
-                local r = c:FindFirstChild("HumanoidRootPart")
-                local h = c:FindFirstChild("Head")
-                local hu = c:FindFirstChildWhichIsA("Humanoid")
-                if r and h and hu and hu.Health > 0 then
-                    local d = (my.Position - r.Position).Magnitude
-                    if d < bd then
-                        bd, bp, br, bh = d, p, r, h
-                    end
-                end
-            end
-        end
-    end
-    return bp, br, bh
+local function pickTarget()
+	local my = myRoot()
+	if not my then
+		STATE.Target, STATE.Root, STATE.Head = nil, nil, nil
+		return
+	end
+	local best, bestRoot, bestHead, bestDist = nil, nil, nil, CFG.MaxDist
+	for _, p in ipairs(Players:GetPlayers()) do
+		if isEnemy(p) then
+			local c = p.Character
+			local r = c and c:FindFirstChild("HumanoidRootPart")
+			local h = c and c:FindFirstChild("Head")
+			if r and h then
+				local d = (my.Position - r.Position).Magnitude
+				if d < bestDist then
+					best, bestRoot, bestHead, bestDist = p, r, h, d
+				end
+			end
+		end
+	end
+	STATE.Target, STATE.Root, STATE.Head = best, bestRoot, bestHead
 end
 
-local function hasKnife(p)
-    if not p then return false end
-    local vm = ws:FindFirstChild("ViewModels")
-    if not vm then return false end
-    for _, m in vm:GetChildren() do
-        if m:IsA("Model") and string.find(m.Name, p.Name, 1, true) and string.find(m.Name, "Knife", 1, true) then
-            return true
-        end
-    end
-    return false
+local function refreshMines()
+	table.clear(MINES)
+	if not CFG.MineCheck then return end
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		if d:IsA("BasePart") and matches(d.Name, CFG.MineNames) then
+			MINES[#MINES + 1] = d.Position
+		end
+	end
 end
 
-add(plrs.PlayerRemoving:Connect(function(p) deflecting[p] = nil end))
-
-add(runS.Heartbeat:Connect(function()
-    if not alive then return end
-    updateDeflection()
-    local tp, tr, th = closest()
-    local desyncCF = nil
-    local myRoot = lplr.Character and lplr.Character:FindFirstChild("HumanoidRootPart")
-
-    if tr and th and myRoot then
-        local pos
-        if hasKnife(tp) then
-            pos = (tr.CFrame * CFrame.new(0, 6, 0)).Position
-        else
-            pos = (tr.CFrame * CFrame.new(0, 1, 2)).Position
-        end
-        desyncCF = CFrame.lookAt(pos, th.Position)
-    end
-
-    if desyncCF and myRoot then
-        local oc, ov, orv = myRoot.CFrame, myRoot.Velocity, myRoot.RotVelocity
-        myRoot.CFrame = desyncCF
-        runS:BindToRenderStep("DestroyaRageRestore", 101, function()
-            if myRoot and myRoot.Parent then
-                myRoot.CFrame, myRoot.Velocity, myRoot.RotVelocity = oc, ov, orv
-            end
-            runS:UnbindFromRenderStep("DestroyaRageRestore")
-        end)
-    end
-
-    if not tp or not th or not tr or not myRoot then return end
-    if deflecting[tp] then return end
-    if not FighterController.LocalFighter then return end
-    local item = FighterController.LocalFighter.EquippedItem
-    if not item then return end
-    if not hasLOS(myRoot.Position, tp.Character, th.Position) then return end
-    if tick() - lastFire < FIRE_RATE then return end
-    lastFire = tick()
-
-    local origin = desyncCF and desyncCF.Position or myRoot.Position
-    local aimCF = CFrame.lookAt(origin, th.Position)
-    local off = Vector3.new((math.random() - 0.5) * 0.1, (math.random() - 0.5) * 0.1, (math.random() - 0.5) * 0.1)
-    local aimed = th.Position + off
-    local objSpace = th.CFrame:ToObjectSpace(CFrame.new(aimed))
-    local cameradata = {}
-    cameradata[utf8.char(1)] = {
-        [utf8.char(0)] = util:EncodeCFrame(aimCF),
-        [utf8.char(1)] = util:EncodeCFrame(th.CFrame),
-        [utf8.char(2)] = th,
-        [utf8.char(3)] = util:EncodeCFrame(objSpace),
-    }
-    repS.Remotes.Replication.Fighter.UseItem:FireServer(item:Get("ObjectID"), enum:ToEnum("StartShooting"), cameradata, nil)
-end))
-
-local function stop()
-    if not alive then return end
-    alive = false
-    for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
-    table.clear(conns)
-    pcall(function() runS:UnbindFromRenderStep("DestroyaRageRestore") end)
-    local char = lplr.Character
-    local my = char and char:FindFirstChild("HumanoidRootPart")
-    if my then
-        my.Velocity = Vector3.zero
-        my.RotVelocity = Vector3.zero
-    end
-    if getgenv().DestroyaRage then getgenv().DestroyaRage = nil end
+local function mineNear(pos)
+	for _, mp in ipairs(MINES) do
+		if (mp - pos).Magnitude <= CFG.MineRadius then return true end
+	end
+	return false
 end
 
-getgenv().DestroyaRage = {
-    Stop = stop,
-    Running = true,
-}
+local function destinationFor(item)
+	local root, head = STATE.Root, STATE.Head
+	if not root or not head then return nil end
+	local offset
+	if itemIsMelee(item) then
+		if CFG.Backstab and (localHasKnife() or targetHasKnife()) then
+			offset = CFG.KnifeOffset
+		else
+			offset = CFG.MeleeOffset
+		end
+	else
+		offset = CFG.RangedOffset
+	end
+	local pos = (root.CFrame * CFrame.new(offset)).Position
+	if CFG.MineCheck and mineNear(pos) then
+		pos = (root.CFrame * CFrame.new(CFG.MineSafeOffset)).Position
+	end
+	return CFrame.lookAt(pos, head.Position)
+end
+
+local function applyCF(cf)
+	local r = myRoot()
+	if not r then return end
+	if CFG.NoTP then STATE.Saved = r.CFrame end
+	r.CFrame = cf
+end
+
+local function releaseCF()
+	if not CFG.NoTP then return end
+	local r = myRoot()
+	if r and STATE.Saved then r.CFrame = STATE.Saved end
+	STATE.Saved = nil
+end
+
+local function restoreHard()
+	if CFG.NoTP or not STATE.Saved then return end
+	local r = myRoot()
+	if r then r.CFrame = STATE.Saved end
+	STATE.Saved = nil
+end
+
+local function cameraData(aimCF, headRef, aimPoint)
+	local objSpace = headRef.CFrame:ToObjectSpace(CFrame.new(aimPoint))
+	local data = {}
+	data[utf8.char(1)] = {
+		[utf8.char(0)] = UTIL:EncodeCFrame(aimCF),
+		[utf8.char(1)] = UTIL:EncodeCFrame(headRef.CFrame),
+		[utf8.char(2)] = headRef,
+		[utf8.char(3)] = UTIL:EncodeCFrame(objSpace),
+	}
+	return data
+end
+
+local function jitter(v)
+	if CFG.AimJitter <= 0 then return v end
+	local j = CFG.AimJitter
+	return v + Vector3.new((math.random() - 0.5) * j, (math.random() - 0.5) * j, (math.random() - 0.5) * j)
+end
+
+local function push(item, aimCF, headRef, aimPoint, heavy)
+	local remote = ReplicatedStorage.Remotes.Replication.Fighter.UseItem
+	local id = item:Get("ObjectID")
+	local data = cameraData(aimCF, headRef, aimPoint)
+	if heavy and ENUM_HEAVY then
+		pcall(remote.FireServer, remote, id, ENUM_HEAVY, data, nil)
+		return
+	end
+	if not itemIsMelee(item) and ENUM_STOP then
+		pcall(remote.FireServer, remote, id, ENUM_STOP, data, nil)
+	end
+	pcall(remote.FireServer, remote, id, ENUM_START, data, nil)
+end
+
+local function spamAir()
+	local r = myRoot()
+	local item = equipped()
+	if not r or not item then return end
+	local origin = r.Position
+	local aimPoint = origin + r.CFrame.LookVector * 120
+	pcall(push, item, CFrame.lookAt(origin, aimPoint), r, aimPoint, false)
+end
+
+local function fireOnTarget()
+	local item = equipped()
+	local root, head = STATE.Root, STATE.Head
+	if not item or not root or not head then return false end
+	local cf = destinationFor(item)
+	if not cf then return false end
+	local origin = cf.Position
+	local back = CFG.Backstab and (localHasKnife() or targetHasKnife())
+	local base = back and (head.Position - head.CFrame.LookVector * 0.45) or head.Position
+	local aimPoint = jitter(base)
+	applyCF(cf)
+	pcall(push, item, CFrame.lookAt(origin, aimPoint), head, aimPoint, back and ENUM_HEAVY ~= nil)
+	releaseCF()
+	return true
+end
+
+local function updateDeflection()
+	if not FC.Objects then return end
+	local my = myRoot()
+	for _, fo in ipairs(FC.Objects) do
+		local p = fo.Player
+		if p then
+			local ent = fo.Entity
+			if not ent or not ent:IsAlive() or fo:Get("IsSpectating") then
+				DEFLECT[p] = false
+			else
+				local eq = fo.EquippedItem
+				local kata = eq and eq.ViewModel and eq.ViewModel.Name == "Katana"
+				local cd = eq and eq._attack_cooldown
+				local near = true
+				if my and p.Character then
+					local pr = p.Character:FindFirstChild("HumanoidRootPart")
+					if pr then near = (pr.Position - my.Position).Magnitude < 22 end
+				end
+				DEFLECT[p] = (kata == true) and (cd ~= nil and cd > tick()) and near or false
+			end
+		end
+	end
+end
+
+local function canFire(now)
+	if STATE.Paused then return false end
+	if CFG.FireMode == "Legit" then
+		local it = equipped()
+		local cd = it and it._attack_cooldown
+		if cd and cd > tick() then return false end
+	elseif CFG.FireMode == "Burst" then
+		if STATE.BurstLeft <= 0 then
+			if now - STATE.BurstEnd < CFG.BurstPause then return false end
+			STATE.BurstLeft = CFG.BurstCount
+		end
+	end
+	if CFG.FireRate > 0 and now - STATE.LastFire < CFG.FireRate then return false end
+	return true
+end
+
+local function onRender()
+	if not STATE.Running then return end
+	local now = os.clock()
+
+	if now >= STATE.NextTarget then
+		STATE.NextTarget = now + CFG.TargetInterval
+		pickTarget()
+		if now >= STATE.NextMine then
+			STATE.NextMine = now + CFG.MineInterval
+			refreshMines()
+		end
+	end
+
+	if not isLive() then
+		restoreHard()
+		return
+	end
+	if not myRoot() then return end
+
+	updateDeflection()
+
+	if not STATE.Target or not STATE.Root or not STATE.Head then
+		restoreHard()
+		if canFire(now) then
+			STATE.LastFire = now
+			spamAir()
+		end
+		return
+	end
+
+	local item = equipped()
+	if not item then return end
+
+	local dist = (myRoot().Position - STATE.Root.Position).Magnitude
+	if dist > (itemIsMelee(item) and CFG.MaxDist or CFG.MaxDist * 3) then
+		restoreHard()
+		return
+	end
+
+	if not canFire(now) then return end
+	STATE.LastFire = now
+	if CFG.FireMode == "Burst" then STATE.BurstLeft = STATE.BurstLeft - 1 end
+
+	if not fireOnTarget() then
+		spamAir()
+	end
+end
+
+local function equipLoop()
+	while STATE.Running do
+		local now = os.clock()
+		if now - STATE.LastEquip >= CFG.EquipInterval then
+			STATE.LastEquip = now
+			local f = FC.LocalFighter
+			if f and isLive() then
+				pcall(function() f:EquipItem(SLOT_INDEX[CFG.Slot] or 3) end)
+			end
+		end
+		task.wait(0.15)
+	end
+end
+
+local API = {}
+
+function API.Start()
+	if STATE.Running then return end
+	STATE.Running = true
+	STATE.Paused = false
+	RunService:BindToRenderStep("RageBotLoop", Enum.RenderPriority.Camera.Value + 1, onRender)
+	task.spawn(equipLoop)
+	bind(Players.PlayerRemoving:Connect(function(p) DEFLECT[p] = nil end))
+end
+
+function API.Stop()
+	if not STATE.Running then return end
+	STATE.Running = false
+	pcall(function() RunService:UnbindFromRenderStep("RageBotLoop") end)
+	for _, c in ipairs(CONNS) do pcall(function() c:Disconnect() end) end
+	table.clear(CONNS)
+	table.clear(DEFLECT)
+	table.clear(MINES)
+	local r = myRoot()
+	if r then
+		if STATE.Saved then pcall(function() r.CFrame = STATE.Saved end) end
+		pcall(function()
+			r.AssemblyLinearVelocity = Vector3.zero
+			r.AssemblyAngularVelocity = Vector3.zero
+		end)
+	end
+	STATE.Saved = nil
+end
+
+function API.Toggle()
+	if STATE.Running then API.Stop() else API.Start() end
+	return STATE.Running
+end
+
+function API.Pause() STATE.Paused = true end
+function API.Resume() STATE.Paused = false end
+
+function API.Set(key, value)
+	if CFG[key] == nil then return false end
+	CFG[key] = value
+	return true
+end
+
+function API.Signal(name, value)
+	local n = string.lower(tostring(name))
+	if n == "speed" or n == "rate" or n == "firerate" then
+		CFG.FireRate = tonumber(value) or 0
+	elseif n == "mode" or n == "firemode" then
+		CFG.FireMode = tostring(value)
+	elseif n == "slot" then
+		CFG.Slot = tostring(value)
+	elseif n == "start" then API.Start()
+	elseif n == "stop" then API.Stop()
+	elseif n == "pause" then API.Pause()
+	elseif n == "resume" then API.Resume()
+	elseif n == "toggle" then API.Toggle()
+	else API.Set(name, value) end
+	return CFG
+end
+
+function API.Bind(button, hold)
+	if not button then return end
+	if hold then
+		local a = button.MouseButton1Down:Connect(function() API.Start() end)
+		local b = button.MouseButton1Up:Connect(function() API.Stop() end)
+		bind(a); bind(b)
+		return a, b
+	end
+	local c = button.MouseButton1Click:Connect(function()
+		local on = API.Toggle()
+		pcall(function() button.Text = on and "RAGE ON" or "RAGE OFF" end)
+	end)
+	bind(c)
+	return c
+end
+
+function API.Status()
+	return {
+		Running = STATE.Running,
+		Paused = STATE.Paused,
+		Target = STATE.Target and STATE.Target.Name or "none",
+		Mode = CFG.FireMode,
+		Speed = CFG.FireRate,
+		Slot = CFG.Slot,
+		Knife = localHasKnife(),
+		Mines = #MINES,
+	}
+end
+
+getgenv().RageBot = API
+API.Start()
