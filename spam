@@ -1,0 +1,448 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
+
+if getgenv().Spam and getgenv().Spam.Stop then
+	pcall(getgenv().Spam.Stop)
+end
+
+local CFG = {
+	Slot = "Melee",
+	Rate = 0,
+	MaxDist = 1200,
+	NoTP = true,
+	Jitter = 0.05,
+	Backstab = true,
+	KnifeOffset = Vector3.new(0, 0.4, 2.2),
+	MeleeOffset = Vector3.new(0, 1, 2),
+	RangedOffset = Vector3.new(0, 1, 3),
+	EquipInterval = 0.7,
+	TargetInterval = 0.025,
+	HardFlush = true,
+}
+
+local function toVec(v, fb)
+	if typeof(v) == "Vector3" then return v end
+	if type(v) == "table" and v.X and v.Y and v.Z then return Vector3.new(v.X, v.Y, v.Z) end
+	return fb
+end
+
+local userCfg = getgenv().SpamCfg
+if type(userCfg) == "table" then
+	for k, v in pairs(userCfg) do
+		if CFG[k] ~= nil then CFG[k] = v end
+	end
+	if userCfg.WeaponSlot then CFG.Slot = userCfg.WeaponSlot end
+end
+CFG.KnifeOffset = toVec(CFG.KnifeOffset, Vector3.new(0, 0.4, 2.2))
+CFG.MeleeOffset = toVec(CFG.MeleeOffset, Vector3.new(0, 1, 2))
+CFG.RangedOffset = toVec(CFG.RangedOffset, Vector3.new(0, 1, 3))
+CFG.Rate = tonumber(CFG.Rate) or 0
+
+local STATE = {
+	Running = false,
+	Paused = false,
+	LastShot = 0,
+	LastEquip = 0,
+	NextTarget = 0,
+	Burst = 0,
+	Saved = nil,
+	Target = nil,
+	Root = nil,
+	Head = nil,
+	Shots = 0,
+}
+
+local CONNS = {}
+
+local function bind(c)
+	if c then CONNS[#CONNS + 1] = c end
+end
+
+local function safeRequire(inst)
+	if not inst then return nil end
+	local ok, mod = pcall(require, inst)
+	if not ok then return nil end
+	return mod
+end
+
+local Modules = ReplicatedStorage:FindFirstChild("Modules")
+local UTIL = safeRequire(Modules and Modules:FindFirstChild("Utility"))
+local ENUMLIB = safeRequire(Modules and Modules:FindFirstChild("EnumLibrary"))
+local FC = safeRequire(LocalPlayer.PlayerScripts.Controllers:FindFirstChild("FighterController"))
+local SC = safeRequire(LocalPlayer.PlayerScripts.Controllers:FindFirstChild("SpectateController"))
+if not (UTIL and ENUMLIB and FC) then return end
+
+local ENUM_START, ENUM_STOP, ENUM_HEAVY
+pcall(function() ENUM_START = ENUMLIB:ToEnum("StartShooting") end)
+pcall(function() ENUM_STOP = ENUMLIB:ToEnum("StopShooting") end)
+for _, cand in ipairs({ "Heavy", "StartHeavy", "AltFire", "StartAltFire", "Secondary", "StartSecondary" }) do
+	local ok, v = pcall(function() return ENUMLIB:ToEnum(cand) end)
+	if ok and v then ENUM_HEAVY = v break end
+end
+if not ENUM_START then return end
+
+local SLOT_INDEX = { Primary = 1, Secondary = 2, Melee = 3 }
+local RANGED = { "gun", "revolver", "shotgun", "rifle", "smg", "bow", "pistol", "sniper" }
+local KNIFE = { "knife", "cuchillo" }
+
+local COOLDOWN_PATTERNS = {
+	"cooldown", "lastattack", "last_attack", "nextattack", "next_attack",
+	"lastshot", "last_shot", "nextshot", "next_shot", "lasthit", "last_hit",
+	"attacktime", "attack_time", "firerate", "fire_rate", "reloadtime",
+}
+
+local TRUE_FLAGS = {
+	"_can_attack", "_canAttack", "_can_attack_now", "_can_shoot", "_canShoot",
+	"_canFire", "_can_fire", "_canUse", "_can_use", "_ready", "_isReady",
+}
+
+local FALSE_FLAGS = {
+	"_is_attacking", "_isAttacking", "_attacking", "_is_shooting", "_isShooting",
+	"_shooting", "_reloading", "_isReloading", "_blocked", "_on_cooldown",
+	"_onCooldown", "_in_cooldown", "_busy",
+}
+
+local function myChar() return LocalPlayer.Character end
+local function partOf(name)
+	local c = myChar()
+	return c and c:FindFirstChild(name)
+end
+local function myRoot() return partOf("HumanoidRootPart") end
+local function humOf(c)
+	c = c or myChar()
+	return c and c:FindFirstChildWhichIsA("Humanoid")
+end
+local function isLive(c)
+	local h = humOf(c)
+	return h ~= nil and h.Health > 0
+end
+
+local function nameOf(item)
+	if not item then return nil end
+	local ok, n = pcall(function() return item:Get("Name") end)
+	if ok and type(n) == "string" then return n end
+	local ok2, vm = pcall(function() return item:Get("ViewModel") end)
+	if ok2 and vm then return vm.Name end
+	return nil
+end
+
+local function matches(s, list)
+	if not s then return false end
+	s = string.lower(tostring(s))
+	for _, kw in ipairs(list) do
+		if string.find(s, kw, 1, true) then return true end
+	end
+	return false
+end
+
+local function equipped()
+	local f = FC.LocalFighter
+	return f and f.EquippedItem
+end
+
+local function itemIsMelee(item)
+	if CFG.Slot == "Melee" then return true end
+	if not item then return true end
+	local n = nameOf(item)
+	if not n then return CFG.Slot == "Melee" end
+	return not matches(n, RANGED)
+end
+
+local function isKnife(item)
+	return matches(nameOf(item), KNIFE)
+end
+
+local function flush(obj)
+	if not obj or not CFG.HardFlush then return end
+	pcall(function()
+		for k, v in pairs(obj) do
+			if type(k) == "string" then
+				local lk = string.lower(k)
+				if type(v) == "number" then
+					for _, p in ipairs(COOLDOWN_PATTERNS) do
+						if string.find(lk, p, 1, true) then
+							obj[k] = 0
+							break
+						end
+					end
+				end
+			end
+		end
+	end)
+	pcall(function()
+		for _, k in ipairs(TRUE_FLAGS) do
+			if obj[k] ~= nil then obj[k] = true end
+		end
+		for _, k in ipairs(FALSE_FLAGS) do
+			if obj[k] ~= nil then obj[k] = false end
+		end
+	end)
+	pcall(function()
+		if obj.Set then
+			obj:Set("AttackCooldown", 0)
+			obj:Set("Cooldown", 0)
+			obj:Set("_attack_cooldown", 0)
+		end
+	end)
+end
+
+local function flushAll()
+	local f = FC.LocalFighter
+	local item = f and f.EquippedItem
+	flush(f)
+	flush(item)
+	if f and f.Entity then flush(f.Entity) end
+	if item and item.ViewModel then flush(item.ViewModel) end
+end
+
+local function isEnemy(p)
+	if p == LocalPlayer or not p.Character then return false end
+	if not isLive(p.Character) then return false end
+	local duel = SC and SC.CurrentDuelSubject
+	local meDueler = duel and duel.GetDueler and duel:GetDueler(LocalPlayer)
+	local myTeam = meDueler and meDueler:Get("TeamID")
+	if myTeam and duel.Duelers then
+		for _, d in ipairs(duel.Duelers) do
+			if d.Player == p then return d:Get("TeamID") ~= myTeam end
+		end
+	end
+	local theirTeam = p:GetAttribute("TeamID")
+	local myAttr = LocalPlayer:GetAttribute("TeamID")
+	if theirTeam and myAttr then return theirTeam ~= myAttr end
+	return true
+end
+
+local function pickTarget()
+	local my = myRoot()
+	if not my then
+		STATE.Target, STATE.Root, STATE.Head = nil, nil, nil
+		return
+	end
+	local best, bestRoot, bestHead, bestDist = nil, nil, nil, CFG.MaxDist
+	for _, p in ipairs(Players:GetPlayers()) do
+		if isEnemy(p) then
+			local c = p.Character
+			local r = c and c:FindFirstChild("HumanoidRootPart")
+			local h = c and c:FindFirstChild("Head")
+			if r and h then
+				local d = (my.Position - r.Position).Magnitude
+				if d < bestDist then
+					best, bestRoot, bestHead, bestDist = p, r, h, d
+				end
+			end
+		end
+	end
+	STATE.Target, STATE.Root, STATE.Head = best, bestRoot, bestHead
+end
+
+local function applyCF(cf)
+	local r = myRoot()
+	if not r then return end
+	if CFG.NoTP then STATE.Saved = r.CFrame end
+	r.CFrame = cf
+end
+
+local function releaseCF()
+	if not CFG.NoTP then return end
+	local r = myRoot()
+	if r and STATE.Saved then r.CFrame = STATE.Saved end
+	STATE.Saved = nil
+end
+
+local function cameraData(aimCF, headRef, aimPoint)
+	local objSpace = headRef.CFrame:ToObjectSpace(CFrame.new(aimPoint))
+	local data = {}
+	data[utf8.char(1)] = {
+		[utf8.char(0)] = UTIL:EncodeCFrame(aimCF),
+		[utf8.char(1)] = UTIL:EncodeCFrame(headRef.CFrame),
+		[utf8.char(2)] = headRef,
+		[utf8.char(3)] = UTIL:EncodeCFrame(objSpace),
+	}
+	return data
+end
+
+local function jitter(v)
+	if CFG.Jitter <= 0 then return v end
+	local j = CFG.Jitter
+	return v + Vector3.new((math.random() - 0.5) * j, (math.random() - 0.5) * j, (math.random() - 0.5) * j)
+end
+
+local function shot()
+	local f = FC.LocalFighter
+	local item = f and f.EquippedItem
+	if not item then return false end
+
+	local heavy = isKnife(item) and ENUM_HEAVY ~= nil
+	local back = heavy and CFG.Backstab
+
+	flushAll()
+
+	local root, head = STATE.Root, STATE.Head
+	local remote = ReplicatedStorage.Remotes.Replication.Fighter.UseItem
+	local id = item:Get("ObjectID")
+
+	if root and head and STATE.Target then
+		local offset = back and CFG.KnifeOffset or (itemIsMelee(item) and CFG.MeleeOffset or CFG.RangedOffset)
+		local pos = (root.CFrame * CFrame.new(offset)).Position
+		local aimPoint = jitter(back and (head.Position - head.CFrame.LookVector * 0.45) or head.Position)
+		applyCF(CFrame.lookAt(pos, head.Position))
+		local data = cameraData(CFrame.lookAt(pos, aimPoint), head, aimPoint)
+		if heavy then
+			pcall(remote.FireServer, remote, id, ENUM_HEAVY, data, nil)
+		else
+			if ENUM_STOP then pcall(remote.FireServer, remote, id, ENUM_STOP, data, nil) end
+			pcall(remote.FireServer, remote, id, ENUM_START, data, nil)
+		end
+		releaseCF()
+		flushAll()
+	else
+		local r = myRoot()
+		if not r then return false end
+		local origin = r.Position
+		local aimPoint = jitter(origin + r.CFrame.LookVector * 120)
+		local data = cameraData(CFrame.lookAt(origin, aimPoint), r, aimPoint)
+		if heavy then
+			pcall(remote.FireServer, remote, id, ENUM_HEAVY, data, nil)
+		else
+			if ENUM_STOP then pcall(remote.FireServer, remote, id, ENUM_STOP, data, nil) end
+			pcall(remote.FireServer, remote, id, ENUM_START, data, nil)
+		end
+		flushAll()
+	end
+
+	STATE.Shots = STATE.Shots + 1
+	return true
+end
+
+local function onRender()
+	if not STATE.Running or STATE.Paused then return end
+	local now = os.clock()
+
+	if now >= STATE.NextTarget then
+		STATE.NextTarget = now + CFG.TargetInterval
+		pickTarget()
+	end
+
+	if not isLive() then return end
+	if not myRoot() then return end
+
+	if STATE.Burst > 0 then
+		STATE.Burst = STATE.Burst - 1
+		STATE.LastShot = now
+		shot()
+		return
+	end
+
+	if CFG.Rate > 0 and now - STATE.LastShot < CFG.Rate then return end
+	STATE.LastShot = now
+	shot()
+end
+
+local function equipLoop()
+	while STATE.Running do
+		local now = os.clock()
+		if now - STATE.LastEquip >= CFG.EquipInterval then
+			STATE.LastEquip = now
+			local f = FC.LocalFighter
+			if f and isLive() then
+				pcall(function() f:EquipItem(SLOT_INDEX[CFG.Slot] or 3) end)
+			end
+		end
+		task.wait(0.1)
+	end
+end
+
+local API = {}
+
+function API.Start()
+	if STATE.Running then return end
+	STATE.Running = true
+	STATE.Paused = false
+	STATE.LastShot = 0
+	RunService:BindToRenderStep("SpamLoop", Enum.RenderPriority.Camera.Value + 2, onRender)
+	task.spawn(equipLoop)
+end
+
+function API.Stop()
+	if not STATE.Running then return end
+	STATE.Running = false
+	pcall(function() RunService:UnbindFromRenderStep("SpamLoop") end)
+	for _, c in ipairs(CONNS) do pcall(function() c:Disconnect() end) end
+	table.clear(CONNS)
+	local r = myRoot()
+	if r then
+		if STATE.Saved then pcall(function() r.CFrame = STATE.Saved end) end
+		pcall(function()
+			r.AssemblyLinearVelocity = Vector3.zero
+			r.AssemblyAngularVelocity = Vector3.zero
+		end)
+	end
+	STATE.Saved = nil
+end
+
+function API.Toggle()
+	if STATE.Running then API.Stop() else API.Start() end
+	return STATE.Running
+end
+
+function API.Pause() STATE.Paused = true end
+function API.Resume() STATE.Paused = false end
+
+function API.Burst(n)
+	STATE.Burst = math.max(tonumber(n) or 1, 1)
+end
+
+function API.Set(key, value)
+	if CFG[key] == nil then return false end
+	CFG[key] = value
+	return true
+end
+
+function API.Signal(name, value)
+	local n = string.lower(tostring(name))
+	if n == "speed" or n == "rate" then
+		CFG.Rate = tonumber(value) or 0
+	elseif n == "slot" then
+		CFG.Slot = tostring(value)
+	elseif n == "burst" then
+		API.Burst(value)
+	elseif n == "start" then API.Start()
+	elseif n == "stop" then API.Stop()
+	elseif n == "pause" then API.Pause()
+	elseif n == "resume" then API.Resume()
+	elseif n == "toggle" then API.Toggle()
+	else API.Set(name, value) end
+	return CFG
+end
+
+function API.Bind(button, hold)
+	if not button then return end
+	if hold then
+		local a = button.MouseButton1Down:Connect(function() API.Start() end)
+		local b = button.MouseButton1Up:Connect(function() API.Stop() end)
+		bind(a); bind(b)
+		return a, b
+	end
+	local c = button.MouseButton1Click:Connect(function()
+		local on = API.Toggle()
+		pcall(function() button.Text = on and "SPAM ON" or "SPAM OFF" end)
+	end)
+	bind(c)
+	return c
+end
+
+function API.Status()
+	return {
+		Running = STATE.Running,
+		Paused = STATE.Paused,
+		Shots = STATE.Shots,
+		Rate = CFG.Rate,
+		Slot = CFG.Slot,
+		Target = STATE.Target and STATE.Target.Name or "none",
+	}
+end
+
+getgenv().Spam = API
