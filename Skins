@@ -1,348 +1,262 @@
-if getgenv().RivalsCosmeticsCleanup then
-    pcall(getgenv().RivalsCosmeticsCleanup)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local VirtualUser = game:GetService("VirtualUser")
+local LocalPlayer = Players.LocalPlayer
+
+if getgenv().Spam and getgenv().Spam.Stop then pcall(getgenv().Spam.Stop) end
+
+local CFG = {
+	Rate = 0,
+	MaxDist = 1500,
+	Jitter = 0.05,
+	Flicker = true,
+	MeleeOffset = Vector3.new(0, 1, 2),
+	RangedOffset = Vector3.new(0, 1, 3),
+	Methods = true,
+	VirtualClick = true,
+	ClickEvery = 3,
+	Flush = true,
+}
+local u = getgenv().SpamCfg
+if type(u) == "table" then for k, v in pairs(u) do if CFG[k] ~= nil then CFG[k] = v end end end
+CFG.Rate = tonumber(CFG.Rate) or 0
+
+local S = { Run = false, Last = 0, Next = 0, Saved = nil, Target = nil, Root = nil, Head = nil, N = 0 }
+
+local function req(i) if not i then return nil end local o, m = pcall(require, i) if o then return m end end
+local M = ReplicatedStorage:FindFirstChild("Modules")
+local UTIL = req(M and M:FindFirstChild("Utility"))
+local EL = req(M and M:FindFirstChild("EnumLibrary"))
+local FC = req(LocalPlayer.PlayerScripts.Controllers:FindFirstChild("FighterController"))
+local SC = req(LocalPlayer.PlayerScripts.Controllers:FindFirstChild("SpectateController"))
+
+local REMOTE
+pcall(function() REMOTE = ReplicatedStorage.Remotes.Replication.Fighter.UseItem end)
+
+local function res(l)
+	local t, s = {}, {}
+	if not EL then return t end
+	for _, n in ipairs(l) do
+		local o, v = pcall(function() return EL:ToEnum(n) end)
+		if o and v and not s[v] then s[v] = true t[#t + 1] = v end
+	end
+	return t
 end
 
-if not game:IsLoaded() then
-    game.Loaded:Wait()
+local STOPS = res({ "StopShooting", "StopShoot", "StopFire", "StopAttack", "EndShooting", "Release", "StopUse", "Cancel" })
+local STARTS = res({ "StartShooting", "StartShoot", "Shooting", "Shoot", "Fire", "StartFire", "Attack", "StartAttack", "Primary", "Click", "Use", "StartUse", "Activate" })
+local HEAVY = res({ "Heavy", "StartHeavy", "AltFire", "StartAltFire", "Secondary", "StartSecondary" })
+
+local RANGED = { "gun", "revolver", "shotgun", "rifle", "smg", "bow", "pistol", "sniper" }
+local PAT = { "cooldown", "lastattack", "last_attack", "nextattack", "next_attack", "lastshot", "last_shot", "nextshot", "next_shot", "lasthit", "last_hit", "attacktime", "attack_time", "firerate", "fire_rate", "reloadtime", "reload_time", "reloadstart", "reload_start", "reloadend", "reload_end", "lastfire", "last_fire", "starttime", "endtime" }
+local AMMO = { "ammo", "clip", "magazine", "bullet" }
+local TRUEK = { "_can_attack", "_canAttack", "_can_shoot", "_canShoot", "_canFire", "_can_fire", "_canUse", "_ready", "_isReady", "_canReload" }
+local FALSEK = { "_is_attacking", "_isAttacking", "_attacking", "_is_shooting", "_isShooting", "_shooting", "_reloading", "_isReloading", "_blocked", "_on_cooldown", "_onCooldown", "_busy" }
+
+local function ch() return LocalPlayer.Character end
+local function root() local c = ch() return c and c:FindFirstChild("HumanoidRootPart") end
+local function live() local c = ch() local h = c and c:FindFirstChildWhichIsA("Humanoid") return h and h.Health > 0 end
+
+local function nameOf(i)
+	if not i then return nil end
+	local o, n = pcall(function() return i:Get("Name") end)
+	if o and type(n) == "string" then return n end
+	local o2, v = pcall(function() return i:Get("ViewModel") end)
+	if o2 and v then return v.Name end
+	local o3, n3 = pcall(function() return i.Name end)
+	if o3 and type(n3) == "string" then return n3 end
 end
 
-local rs = game:GetService("ReplicatedStorage")
-local http = game:GetService("HttpService")
-local plr = game:GetService("Players").LocalPlayer
-
-local function waitFor(getter)
-    local deadline = os.clock() + 90
-    while os.clock() < deadline do
-        local ok, value = pcall(getter)
-        if ok and value then
-            return value
-        end
-        task.wait(0.5)
-    end
+local function isMelee(i)
+	local n = nameOf(i)
+	if not n then return false end
+	n = string.lower(n)
+	for _, k in ipairs(RANGED) do if string.find(n, k, 1, true) then return false end end
+	return true
 end
 
-local scripts = plr:WaitForChild("PlayerScripts")
-local lib = waitFor(function() return require(rs.Modules.CosmeticLibrary) end)
-local replicated = waitFor(function() return require(rs.Modules.ReplicatedClass) end)
-local vmClass = waitFor(function() return require(scripts.Modules.ClientReplicatedClasses.ClientFighter.ClientItem.ClientViewModel) end)
-local pdc = waitFor(function() return require(scripts.Controllers.PlayerDataController) end)
-local viewModels = waitFor(function() return scripts.Assets.ViewModels end)
-local classes = waitFor(function() return scripts.Modules.ViewModels end)
-local equipRemote = waitFor(function() return rs.Remotes.Data.EquipCosmetic end)
-
-if not (lib and replicated and vmClass and pdc and viewModels and classes and equipRemote) then
-    warn("Rivals Cosmetics: game modules not ready")
-    return
+local function item()
+	local f = FC and FC.LocalFighter
+	local it = f and f.EquippedItem
+	if it then return it end
+	local c = ch()
+	if c then for _, t in ipairs(c:GetChildren()) do if t:IsA("Tool") then return t end end end
 end
 
-local folder = "Cryptic Hub"
-local file = folder .. "/Rivals Cosmetics.json"
-local slots = { Skin = true, Wrap = true, Charm = true, Finisher = true }
-local scripted = { Wrap = true, Charm = true }
-local added = {}
-local saved = {}
-local alive = true
-local swaps = {}
-local swapping = {}
-local moduleCache = {}
-local modelCache = {}
-local oldGet = replicated.Get
-local oldVmGet = rawget(vmClass, "Get")
-
-local function get(key)
-    local ok, v = pcall(pdc.CurrentData.Get, pdc.CurrentData, key)
-    return ok and v or nil
+local function oid(i)
+	local o, v = pcall(function() return i:Get("ObjectID") end)
+	if o and v ~= nil then return v end
+	local o2, v2 = pcall(function() return i.ObjectID end)
+	if o2 and v2 ~= nil then return v2 end
+	return i.Name
 end
 
-waitFor(function() return get("CosmeticInventory") and get("WeaponInventory") end)
-
-local function flush()
-    pcall(function()
-        if not isfolder(folder) then
-            makefolder(folder)
-        end
-        writefile(file, http:JSONEncode(saved))
-    end)
+local function flushObj(o)
+	if not o or not CFG.Flush then return end
+	pcall(function()
+		for k, v in pairs(o) do
+			if type(k) == "string" then
+				local lk = string.lower(k)
+				local hit = false
+				for _, p in ipairs(PAT) do if string.find(lk, p, 1, true) then hit = true break end end
+				if not hit then for _, p in ipairs(AMMO) do if string.find(lk, p, 1, true) then hit = true break end end end
+				if hit and type(v) == "number" then o[k] = 0 end
+				if hit and type(v) == "boolean" then o[k] = false end
+			end
+		end
+	end)
+	pcall(function()
+		for _, k in ipairs(TRUEK) do if o[k] ~= nil then o[k] = true end end
+		for _, k in ipairs(FALSEK) do if o[k] ~= nil then o[k] = false end end
+	end)
+	pcall(function()
+		if o.Set then
+			o:Set("AttackCooldown", 0)
+			o:Set("Cooldown", 0)
+			o:Set("_attack_cooldown", 0)
+			o:Set("ReloadTime", 0)
+		end
+	end)
 end
 
-local function find(weapon)
-    local list = get("WeaponInventory")
-    if not list then return end
-    for _, w in pairs(list) do
-        if w.Name == weapon then
-            return w
-        end
-    end
+local function flushAll(i)
+	local f = FC and FC.LocalFighter
+	flushObj(f)
+	flushObj(i)
+	if f and f.Entity then flushObj(f.Entity) end
+	local vm = i and select(2, pcall(function() return i:Get("ViewModel") end))
+	flushObj(vm)
 end
 
-local inv = get("CosmeticInventory")
-for name in pairs(lib.Cosmetics) do
-    if inv and inv[name] == nil then
-        inv[name] = true
-        added[name] = true
-    end
+local function enemy(p)
+	if p == LocalPlayer or not p.Character then return false end
+	if not live() then return false end
+	local c = p.Character
+	local h = c:FindFirstChildWhichIsA("Humanoid")
+	if not h or h.Health <= 0 then return false end
+	local d = SC and SC.CurrentDuelSubject
+	local md = d and d.GetDueler and d:GetDueler(LocalPlayer)
+	local mt = md and md:Get("TeamID")
+	if mt and d.Duelers then
+		for _, x in ipairs(d.Duelers) do if x.Player == p then return x:Get("TeamID") ~= mt end end
+	end
+	local tt, at = p:GetAttribute("TeamID"), LocalPlayer:GetAttribute("TeamID")
+	if tt and at then return tt ~= at end
+	return true
 end
 
-pcall(function()
-    if isfile(file) then
-        saved = http:JSONDecode(readfile(file))
-    end
-end)
-
-for weapon, picks in pairs(saved) do
-    local w = find(weapon)
-    if w then
-        for slot, entry in pairs(picks) do
-            if slots[slot] and lib.Cosmetics[entry.Name] then
-                w[slot] = entry
-            end
-        end
-    end
+local function target()
+	local my = root()
+	if not my then S.Target, S.Root, S.Head = nil, nil, nil return end
+	local b, br, bh, bd = nil, nil, nil, CFG.MaxDist
+	for _, p in ipairs(Players:GetPlayers()) do
+		if enemy(p) then
+			local c = p.Character
+			local r = c and c:FindFirstChild("HumanoidRootPart")
+			local h = c and c:FindFirstChild("Head")
+			if r and h then
+				local d = (my.Position - r.Position).Magnitude
+				if d < bd then b, br, bh, bd = p, r, h, d end
+			end
+		end
+	end
+	S.Target, S.Root, S.Head = b, br, bh
 end
 
-local function foreignFighter(object)
-    if type(object) ~= "table" then return false end
-    local item = rawget(object, "ClientItem") or object
-    local fighter = type(item) == "table" and rawget(item, "ClientFighter")
-    if type(fighter) ~= "table" then return false end
-    local owner = rawget(fighter, "Player")
-    return owner ~= nil and owner ~= plr
+local function jit(v)
+	if CFG.Jitter <= 0 then return v end
+	local j = CFG.Jitter
+	return v + Vector3.new((math.random() - .5) * j, (math.random() - .5) * j, (math.random() - .5) * j)
 end
 
-local function foreignArgs(...)
-    for i = 1, math.min(select("#", ...), 3) do
-        if foreignFighter((select(i, ...))) then
-            return true
-        end
-    end
-    return false
+local function cam(aim, ref, pt)
+	local os = ref.CFrame:ToObjectSpace(CFrame.new(pt))
+	return { [utf8.char(1)] = { [utf8.char(0)] = UTIL:EncodeCFrame(aim), [utf8.char(1)] = UTIL:EncodeCFrame(ref.CFrame), [utf8.char(2)] = ref, [utf8.char(3)] = UTIL:EncodeCFrame(os) } }
 end
 
-local function baseOf(name)
-    local cosmetic = lib.Cosmetics[name]
-    if cosmetic and cosmetic.Type == "Skin" and cosmetic.ItemName then
-        return cosmetic.ItemName
-    end
-    return name
+local function call(o, n)
+	local ok, f = pcall(function() return o[n] end)
+	if ok and type(f) == "function" then pcall(f, o) end
 end
 
-local function moduleOf(name)
-    local cached = moduleCache[name]
-    if cached == nil then
-        local found = classes:FindFirstChild(name, true)
-        cached = found and found:IsA("ModuleScript") and found or false
-        moduleCache[name] = cached
-    end
-    return cached or nil
+local function methods(i)
+	for _, n in ipairs({ "Activate", "StartShooting", "Shoot", "Fire", "Attack", "StartAttack", "StartFire" }) do call(i, n) end
+	local f = FC and FC.LocalFighter
+	if f then for _, n in ipairs({ "StartShooting", "Attack", "StartAttack" }) do call(f, n) end end
 end
 
-local function hasModel(name)
-    local cached = modelCache[name]
-    if cached == nil then
-        cached = viewModels:FindFirstChild(name, true) ~= nil
-        modelCache[name] = cached
-    end
-    return cached
+local function fire()
+	local i = item()
+	local my = root()
+	if not i or not my then return end
+	local id = oid(i)
+	flushAll(i)
+
+	local origin, pt, aim
+	if S.Head and S.Root then
+		local off = isMelee(i) and CFG.MeleeOffset or CFG.RangedOffset
+		local pos = (S.Root.CFrame * CFrame.new(off)).Position
+		pt = jit(S.Head.Position)
+		aim = CFrame.lookAt(pos, S.Head.Position)
+		origin = pos
+		if CFG.Flicker then S.Saved = my.CFrame my.CFrame = aim end
+	else
+		origin = my.Position
+		pt = jit(origin + my.CFrame.LookVector * 120)
+		aim = CFrame.lookAt(origin, pt)
+	end
+
+	local data
+	if UTIL then
+		local ok, d = pcall(cam, CFrame.lookAt(origin, pt), S.Head or my, pt)
+		if ok then data = d end
+	end
+
+	if REMOTE then
+		for _, e in ipairs(STOPS) do pcall(REMOTE.FireServer, REMOTE, id, e, data, nil) end
+		for _, e in ipairs(STARTS) do pcall(REMOTE.FireServer, REMOTE, id, e, data, nil) end
+		if S.Head then for _, e in ipairs(HEAVY) do pcall(REMOTE.FireServer, REMOTE, id, e, data, nil) end end
+	end
+
+	if CFG.Methods then methods(i) end
+	if CFG.VirtualClick and S.N % CFG.ClickEvery == 0 then
+		pcall(function() VirtualUser:ClickButton1(Vector2.new(400, 300)) end)
+	end
+
+	if S.Saved then pcall(function() my.CFrame = S.Saved end) S.Saved = nil end
+	flushAll(i)
+	S.N = S.N + 1
 end
 
-local function skinClassFor(weapon, skin)
-    local defaultModule = moduleOf(weapon)
-    local skinModule = skin and moduleOf(skin.Name)
-    if not (defaultModule and skinModule and hasModel(skin.Name)) then return end
-    if skinModule.Parent ~= defaultModule.Parent and skinModule.Parent ~= defaultModule then return end
-    local loaded, skinClass = pcall(require, skinModule)
-    if loaded and type(skinClass) == "table" and type(skinClass.new) == "function" then
-        return skinClass
-    end
+local function step()
+	if not S.Run then return end
+	local now = os.clock()
+	if now >= S.Next then S.Next = now + 0.03 target() end
+	if not live() or not root() then return end
+	if CFG.Rate > 0 and now - S.Last < CFG.Rate then return end
+	S.Last = now
+	fire()
 end
 
-local function wantedSkin(weapon)
-    local picks = saved[weapon]
-    local skin = picks and picks.Skin
-    if not skin then return false end
-    if skinClassFor(weapon, skin) or (not moduleOf(skin.Name) and hasModel(skin.Name)) then
-        return skin.Name
-    end
-    return false
+local function stop()
+	S.Run = false
+	pcall(function() RunService:UnbindFromRenderStep("SpamRun") end)
+	local r = root()
+	if r then
+		if S.Saved then pcall(function() r.CFrame = S.Saved end) end
+		pcall(function() r.AssemblyLinearVelocity = Vector3.zero r.AssemblyAngularVelocity = Vector3.zero end)
+	end
+	S.Saved = nil
 end
 
-local function installSwap(weapon)
-    if swaps[weapon] then return end
-    local defaultModule = moduleOf(weapon)
-    if not defaultModule then return end
-    local ok, class = pcall(require, defaultModule)
-    if not ok or type(class) ~= "table" or type(class.new) ~= "function" then return end
-    local origNew = class.new
-    swaps[weapon] = { class = class, origNew = origNew, own = rawget(class, "new") ~= nil }
-    class.new = function(...)
-        local thread = coroutine.running()
-        local mine = alive and not swapping[thread] and not foreignArgs(...)
-        local picks = mine and saved[weapon]
-        local skin = picks and picks.Skin
-        local skinClass = skin and skinClassFor(weapon, skin)
-        if skinClass then
-            swapping[thread] = { weapon = weapon, skin = skin.Name }
-            local built, object = pcall(skinClass.new, ...)
-            swapping[thread] = nil
-            if built then
-                if type(object) == "table" then
-                    rawset(object, "_rivalsSkin", skin.Name)
-                end
-                return object
-            end
-        end
-        local object = origNew(...)
-        if mine and type(object) == "table" then
-            rawset(object, "_rivalsSkin", not skinClass and wantedSkin(weapon))
-        end
-        return object
-    end
-end
+getgenv().Spam = {
+	Stop = stop,
+	Start = function() if S.Run then return end S.Run = true RunService:BindToRenderStep("SpamRun", Enum.RenderPriority.Camera.Value + 2, step) end,
+	Toggle = function() if S.Run then stop() else getgenv().Spam.Start() end return S.Run end,
+	Set = function(k, v) if CFG[k] ~= nil then CFG[k] = v return true end end,
+	Signal = function(k, v) if k == "speed" or k == "rate" then CFG.Rate = tonumber(v) or 0 elseif k == "stop" then stop() elseif k == "start" then getgenv().Spam.Start() else getgenv().Spam.Set(k, v) end end,
+	Status = function() return { Run = S.Run, Shots = S.N, Starts = #STARTS, Stops = #STOPS } end,
+}
 
-local function rebuildHeld(weapon)
-    if not alive then return end
-    local wanted = wantedSkin(weapon)
-    for _, obj in ipairs(getgc(true)) do
-        if type(obj) == "table" and type(rawget(obj, "Data")) == "table" and rawget(obj, "Model") and not rawget(obj, "_destroyed") then
-            local item = rawget(obj, "ClientItem")
-            if type(item) == "table" and rawget(item, "ViewModel") == obj and baseOf(obj.Data.Name) == weapon and not foreignFighter(obj)
-                and (rawget(obj, "_rivalsSkin") or false) ~= wanted then
-                local swap = swaps[weapon]
-                local class = swap and swap.class or getmetatable(obj)
-                local serial = rawget(obj, "_serial")
-                if type(class) == "table" and type(class.new) == "function" and serial then
-                    pcall(function()
-                        if setthreadidentity then setthreadidentity(2) end
-                        local fresh = class.new(serial, item)
-                        if type(fresh) == "table" then
-                            if rawget(fresh, "_rivalsSkin") == nil then
-                                rawset(fresh, "_rivalsSkin", wanted)
-                            end
-                            item.ViewModel = fresh
-                            pcall(obj.Destroy, obj)
-                        end
-                    end)
-                end
-            end
-        end
-    end
-end
-
-for weapon, picks in pairs(saved) do
-    if picks.Skin then
-        installSwap(weapon)
-    end
-end
-
-replicated.Get = function(self, key)
-    if alive and slots[key] and not foreignFighter(self) then
-        local data = rawget(self, "Data")
-        local picks = data and saved[baseOf(data.Name)]
-        local entry = picks and picks[key]
-        if entry ~= nil then
-            return entry
-        end
-        if data and data.Name ~= nil and scripted[key] then
-            return nil
-        end
-    end
-    return oldGet(self, key)
-end
-
-vmClass.Get = function(self, key)
-    if alive and key == "Name" and not foreignFighter(self) then
-        local data = rawget(self, "Data")
-        if data then
-            local weapon = baseOf(data.Name)
-            local active = swapping[coroutine.running()]
-            if active and active.weapon == weapon then
-                return active.skin
-            end
-            local picks = saved[weapon]
-            local skin = picks and picks.Skin
-            if skin and not moduleOf(skin.Name) and hasModel(skin.Name) and (data.Name == weapon or not moduleOf(data.Name)) then
-                return skin.Name
-            end
-        end
-    end
-    return (oldVmGet or replicated.Get)(self, key)
-end
-
-local function refreshHeld(weapon, slot)
-    if slot ~= "Wrap" and slot ~= "Charm" then return end
-    for _, obj in ipairs(getgc(true)) do
-        if type(obj) == "table" and type(rawget(obj, "Data")) == "table" and rawget(obj, "ClientItem") and rawget(obj, "Model") and not rawget(obj, "_destroyed") and not foreignFighter(obj) and baseOf(obj.Data.Name) == weapon then
-            local entry = saved[weapon] and saved[weapon][slot]
-            obj.Data[slot] = entry
-            local signal = obj._value_changed_events and obj._value_changed_events[slot]
-            if signal then
-                pcall(signal.Fire, signal, entry)
-            end
-            if slot == "Wrap" and obj._UpdateWrap then
-                pcall(obj._UpdateWrap, obj)
-            end
-        end
-    end
-end
-
-local function equip(weapon, slot, name, extra)
-    local w = find(weapon)
-    if not w then return false end
-    local entry
-    if name then
-        entry = { Name = name, Inverted = slot == "Wrap" and extra and extra.IsInverted or nil }
-    end
-    w[slot] = entry
-    saved[weapon] = saved[weapon] or {}
-    saved[weapon][slot] = entry
-    if slot == "Skin" then
-        installSwap(weapon)
-        task.spawn(rebuildHeld, weapon)
-    end
-    flush()
-    refreshHeld(weapon, slot)
-    return true
-end
-
-getgenv().RivalsEquipHandler = function(self, ...)
-    if not alive or self ~= equipRemote then return false end
-    local weapon, slot, name, extra = ...
-    return slots[slot] and (name == nil or lib.Cosmetics[name]) and equip(weapon, slot, name, extra) or false
-end
-
-if not getgenv().RivalsNamecallOriginal then
-    getgenv().RivalsNamecallOriginal = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-        local handler = getgenv().RivalsEquipHandler
-        if handler and not checkcaller() and getnamecallmethod() == "FireServer" and handler(self, ...) then
-            return
-        end
-        return getgenv().RivalsNamecallOriginal(self, ...)
-    end))
-end
-
-getgenv().RivalsCosmeticsCleanup = function()
-    alive = false
-    getgenv().RivalsEquipHandler = nil
-    replicated.Get = oldGet
-    vmClass.Get = oldVmGet
-    for _, swap in pairs(swaps) do
-        swap.class.new = swap.own and swap.origNew or nil
-    end
-    local cur = get("CosmeticInventory")
-    if cur then
-        for name in pairs(added) do
-            cur[name] = nil
-        end
-    end
-    getgenv().RivalsCosmeticsCleanup = nil
-end
-
-task.spawn(function()
-    for weapon, picks in pairs(saved) do
-        if picks.Skin then
-            rebuildHeld(weapon)
-        end
-        refreshHeld(weapon, "Wrap")
-        refreshHeld(weapon, "Charm")
-    end
-end)
+getgenv().Spam.Start()
