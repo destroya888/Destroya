@@ -3208,10 +3208,15 @@ bloque("flotantes", function()
 
    local QA, QAart, qaMov = flotante(UDim2.new(1, -20, 0.5, -66), Vector2.new(1, 0.5), "AIMBOT", 8, 0.78,
         CONFIG.IMG_DORADO, Color3.fromRGB(255, 216, 150))
-    QAart.Size = UDim2.fromScale(1.42, 0.98)
-    QAart.Position = UDim2.fromScale(0.5, 0.3)
+    QAart.ScaleType = Enum.ScaleType.Crop
+    QAart.Size = UDim2.fromScale(2.3, 1.55)
+    QAart.Position = UDim2.fromScale(0.5, 0.26)
     local qaSombra = QA:FindFirstChildOfClass("ImageLabel")
-    if qaSombra then qaSombra.Size = UDim2.fromScale(1.46, 1.02) qaSombra.Position = UDim2.fromScale(0.5, 0.3) end
+    if qaSombra then
+        qaSombra.ScaleType = Enum.ScaleType.Crop
+        qaSombra.Size = UDim2.fromScale(2.34, 1.6)
+        qaSombra.Position = UDim2.fromScale(0.5, 0.26)
+    end
     local QT, QTart, qtMov = flotante(UDim2.new(1, -20, 0.5, 14), Vector2.new(1, 0.5), "TP", 8, 0.78,
         CONFIG.IMG_DRAGON, Color3.fromRGB(255, 150, 160))
     local QI, QIart, qiMov = flotante(UDim2.new(1, -20, 0.5, 94), Vector2.new(1, 0.5), "IMPULSO", 8, 0.78,
