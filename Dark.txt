@@ -266,7 +266,7 @@ end
 H.notify = notify
 
 -- formato celular compacto
-local BASE_W, BASE_H, HEADER_H = 420, 240, 40
+local BASE_W, BASE_H, HEADER_H = 448, 254, 41
 local HOME = UDim2.fromScale(0.5, 0.5)
 
 local SpectateCtl
@@ -1015,7 +1015,7 @@ bloque("armazon", function()
     H.ajustarEscala = function()
         local cam = Workspace.CurrentCamera
         local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-        Escala.Scale = math.clamp(math.min((vp.X - 12) / BASE_W, (vp.Y - 12) / BASE_H), 0.5, 1.05)
+        Escala.Scale = math.clamp(math.min((vp.X - 12) / BASE_W, (vp.Y - 12) / BASE_H), 0.5, 1.05) * 1.04
     end
     pcall(H.ajustarEscala)
 
